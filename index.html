@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Azure Databricks Serverless Architecture: Migrating to Network Security Perimeter (NSP)</title>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --card-bg: #111827;
+            --text-color: #f3f4f6;
+            --text-muted: #9ca3af;
+            --accent-color: #38bdf8;
+            --border-color: #1f2937;
+            --code-bg: #1e1e2e;
+            --error-color: #f87171;
+            --success-color: #4ade80;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            line-height: 1.7;
+            margin: 0;
+            padding: 0;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 40px 20px;
+        }
+
+        header {
+            margin-bottom: 40px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 20px;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            color: #ffffff;
+            line-height: 1.2;
+            margin-bottom: 10px;
+        }
+
+        .meta {
+            color: var(--text-muted);
+            font-size: 0.95rem;
+        }
+
+        h2 {
+            font-size: 1.8rem;
+            color: var(--accent-color);
+            margin-top: 40px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 8px;
+        }
+
+        h3 {
+            font-size: 1.3rem;
+            color: #ffffff;
+            margin-top: 25px;
+        }
+
+        p, ul {
+            font-size: 1.1rem;
+            color: #d1d5db;
+        }
+
+        ul {
+            padding-left: 20px;
+        }
+
+        li {
+            margin-bottom: 8px;
+        }
+
+        .step-box {
+            background-color: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-left: 4px solid var(--accent-color);
+            border-radius: 6px;
+            padding: 20px;
+            margin: 25px 0;
+        }
+
+        pre {
+            background-color: var(--code-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 15px;
+            overflow-x: auto;
+            font-family: "Fira Code", Consolas, Monaco, monospace;
+            font-size: 0.95rem;
+        }
+
+        code {
+            font-family: "Fira Code", Consolas, Monaco, monospace;
+            color: #f472b6;
+            background: #271c24;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.95rem;
+        }
+
+        pre code {
+            color: var(--text-color);
+            background: none;
+            padding: 0;
+        }
+
+        .img-placeholder {
+            background: #1e293b;
+            border: 2px dashed #475569;
+            border-radius: 8px;
+            padding: 40px 20px;
+            text-align: center;
+            color: var(--text-muted);
+            margin: 20px 0;
+            font-style: italic;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: bold;
+            margin-right: 5px;
+        }
+
+        .badge-error { background-color: #7f1d1d; color: #fca5a5; }
+        .badge-success { background-color: #064e3b; color: #6ee7b7; }
+        .badge-info { background-color: #1e3a8a; color: #93c5fd; }
+
+        footer {
+            margin-top: 60px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 0.9rem;
+            border-top: 1px solid var(--border-color);
+            padding-top: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>Bypassing Private Endpoint Limits: Securing Azure Databricks Serverless Runtimes via Azure Network Security Perimeter (NSP)</h1>
+        <div class="meta">
+            <span>Published May 2026</span> • <span>Technical Architecture Guide</span>
+        </div>
+    </header>
+
+    <main>
+        <p>With the upcoming June 9, 2026 deadline to migrate away from legacy firewall rules for Azure Databricks Serverless compute, cloud engineers are running head-first into subscription architectural limitations. While standard documentation points heavily toward creating individual Network Connectivity Config (NCC) Managed Private Endpoints, doing so at scale hits the rigid <strong>100 Private Endpoint limit per region</strong> very quickly.</p>
+        
+        <p>This deep-dive validation guide walks through a cleaner, simpler, and highly cost-effective alternative: <strong>Azure Network Security Perimeter (NSP)</strong>. We will look at how to insulate an Azure Key Vault and ADLS Gen2 Storage Account inside a secure perimeter, while preserving seamless access for your local administrative clients and Databricks Serverless nodes.</p>
+
+        <h2>Phase 1: Baselines and Public Disabling</h2>
+        <p>Before implementing perimeter structures, we trace the native network behaviors of our target resource (Azure Key Vault).</p>
+
+        <h3>1. Establishing the Public Baseline</h3>
+        <p>Initially, with public data planes fully exposed, a connection originating from a local machine resolves perfectly[cite: 1, 2].</p>
+        <pre><code>az keyvault secret show --vault-name "azure-kv-nsp-test" --name test-secret-value</code></pre>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h3>2. Severing Public Access</h3>
+        <p>Under the Key Vault's <strong>Networking</strong> panel, toggle the public access configuration state to <code>Disable public access</code>[cite: 1, 2].</p>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h3>3. Verifying the Transport Layer Block</h3>
+        <p>Re-running the same CLI request yields an explicit firewall network drop[cite: 1, 2]:</p>
+        <span class="badge badge-error">403 Forbidden</span> <code>Code: ForbiddenByConnection</code>
+        <pre><code>(Forbidden) Public network access is disabled and request is not from a trusted service nor via an approved private endpoint.
+Inner error: { "code": "ForbiddenByConnection" }</code></pre>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h2>Phase 2: Building the Network Security Perimeter (NSP)</h2>
+        <p>Instead of scaling intricate private infrastructure components, we bring the resources into a unified security boundary.</p>
+
+        <div class="step-box">
+            <strong>Implementation Checklist:</strong>
+            <ul>
+                <li>Create an Azure Network Security Perimeter instance[cite: 1, 2].</li>
+                <li>Establish an active, project-specific Network Profile[cite: 1, 2].</li>
+                <li>Navigate to <strong>Associated resources</strong> and add the target Key Vault[cite: 1, 2].</li>
+                <li>Set the Resource Access Mode to <code>Secured By Perimeter</code>[cite: 1, 2].</li>
+            </ul>
+        </div>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h3>Verifying NSP Control Plane Insulation</h3>
+        <p>Executing an external CLI request against the vault now returns a structurally altered security intercept[cite: 1, 2]:</p>
+        <span class="badge badge-error">403 Forbidden</span> <code>Code: ForbiddenByNsp</code>
+        <p>This confirms that standard public internet controls have handed over traffic orchestration boundaries directly to the NSP evaluation engine[cite: 1, 2].</p>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h2>Phase 3: Building Inbound Access Policies</h2>
+        <p>With resources fully isolated inside the perimeter, we layer explicit ingress rules down on the NSP configuration profiles[cite: 1, 2].</p>
+
+        <h3>1. Restoring Administrator Direct Admittance</h3>
+        <p>Under <strong>Inbound access rules</strong>, create a new allocation policy filtering on explicit client public CIDR blocks (e.g., <code>xx.xx.xx.xx/32</code>)[cite: 1, 2]. Once applied, change the profile access mode to <strong>Enforced</strong>[cite: 1, 2].</p>
+        <div class="img-placeholder">
+            
+        </div>
+        
+        <p>With the IP ingress rule active, local administrative calls successfully verify and reveal the secret contents seamlessly over public channels[cite: 1, 2]:</p>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h3>2. Allowing Databricks Serverless Systems</h3>
+        <p>To let the managed Databricks serverless plane communicate inward without relying on static public network spaces, add a secondary **Inbound Access Rule** targeting Azure Service Tags[cite: 1, 2]. Select the region-specific tag: <code>AzureDatabricksServerless.&lt;Region&gt;</code>[cite: 1, 2].</p>
+        <div class="img-placeholder">
+            
+        </div>
+        <div class="img-placeholder">
+            
+        </div>
+
+        <h2>Phase 4: Scaling Outbound Storage Frameworks</h2>
+        <p>The beauty of this architecture lies in how cleanly it scales out to your massive data lakes[cite: 1, 2]:</p>
+        <ul>
+            <li>Disable standard public endpoint access directly across all targeted <strong>ADLS Gen2 Storage Accounts</strong>[cite: 1, 2].</li>
+            <li>Link those storage containers directly into the <strong>Associated resources</strong> pool under the same NSP configuration framework[cite: 1, 2].</li>
+            <li>Because your inbound boundaries already natively trust the <code>AzureDatabricksServerless</code> control plain service tag, your SQL Warehouses and Notebook environments gain instant access to your files[cite: 1, 2].</li>
+        </ul>
+        <p>The entire pipeline remains completely within the internal Azure bone structure—meaning you get flawless security, no private endpoint limitations, and absolutely **zero data processing cost penalties**[cite: 1, 2].</p>
+    </main>
+
+    <footer>
+        <p>© 2026 Cloud Infrastructure Architecture Guide. Built for the Platform Engineering Community.</p>
+    </footer>
+</div>
+
+</body>
+</html>
